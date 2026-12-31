@@ -8,6 +8,7 @@ import io, json, os, re, subprocess, sys, time, zipfile
 HOME = os.path.expanduser('~'); BASE = os.path.join(HOME, '.local/share/malcheck')
 MAXF = 8_000_000
 CODE = ('.js','.mjs','.cjs','.ts','.tsx','.jsx','.mts','.cts','.vue','.svelte')
+PY = ('.py','.pyw')
 BUILD = ('.gradle','.kts')
 SHELL = ('.sh','.cmd','.bat','.ps1','.command')
 FONT = ('.woff','.woff2','.ttf','.otf','.eot')
@@ -15,19 +16,23 @@ SKIPDIR = {'node_modules','.git','Pods','.gradle','android-sdk','.venv','venv','
 SKIPPATH = ('MALWARE-QUARANTINE','malware-quarantine','dave-evidence','/.local/share/malcheck/','/.Trash/')
 rx = lambda p, f=0: re.compile(p, f)
 LOADER = [
- ('known loader code', rx(rb"Pn2Zjx\.w@Qf|rmcej%otb%|_eslintShadowConfig|__inzCR|main\.inz\.cjs|\.npm-ws-runner")),
- ('known loader marker', rx(rb"global\.i\s*=\s*['\"]A?\d+-|\bvar [A-Za-z_$]{1,3} ?= ?['\"]-\*?\d{3,5}['\"];\s*(?:var|function|const|let|\()")),
- ('known attacker address', rx(rb"95\.135\.181\.\d+")),
+ ('known loader code', rx(rb"Pn2Zjx\.w@Qf|rmcej%otb[%]|_eslintShadowConfi[g]|__inzC[R]|main\.inz\.cjs|\.npm-ws-runne[r]")),
+ ('known loader marker', rx(rb"global\.i\s*=\s*['\"]A?\d+-|\bvar [A-Za-z_$]{1,3} ?= ?['\"]-[\w*]{2,8}['\"];\s*(?:var|function|const|let|\()")),
+ ('known attacker address', rx(rb"95\.135\.181\.\d+|0x87eeaf7a915e82e91c206a8d27621ae8f63eb1d[a]", re.I)),
 ]
 HIDDEN = rx(rb"(?:^|\S)[ \t]{150,}(?=\S)([^\n]{60,})", re.M)
 ENVEVAL = rx(rb"atob\(\s*process\.env\b|Buffer\.from\(\s*process\.env\.\w+\s*,\s*['\"]base64")
 EVAL = rx(rb"(?<![\w.$])eval\(|new Function\(|Function\.constructor")
 SCRIPT = rx(r"(?:^|&&|;|\|)\s*node\s+(?:\./)?(?:init|service|\.vscode/\S+)(?:\s|$|&|;)")
+CHAIN = rx(rb"ethplorer\.io|eth_getTransactionByHash|getAddressTransactions|api\.trongrid\.io|aptoslabs\.com|bsc-dataseed|ethereum\.publicnode\.com")
+PYRUN = rx(rb"[\"']node[\"']\s*,|\bexec\s*\(|\beval\s*\(")
+PYB64 = rx(rb"\b(?:exec|eval)\s*\(\s*(?:compile\s*\(\s*)?(?:__import__\(['\"](?:base64|zlib|marshal)|base64\.|zlib\.|marshal\.|bytes\.fromhex|requests\.get|urllib\.|urlopen)")
+JSRUN = rx(rb"(?<![\w.$])eval\(|new Function\(|child_process|Function\.constructor")
 GRADLE = rx(rb"[\"']node[\"']\s*,\s*[\"']\S{1,40}[\"']|nohup\s+node\b")
 TASKRUN = rx(rb"\.vscode[\\/]+[\w.-]+")
 def names_ok(n):
     b = n.rsplit('/',1)[-1]
-    return b.endswith(CODE+BUILD+SHELL+FONT) or b in ('package.json','tasks.json','settings.json','init','service') or b.startswith('.env') or ('/.vscode/' in '/'+n and '.' not in b.lstrip('.')) or '/.git/hooks/' in '/'+n
+    return b.endswith(CODE+PY+BUILD+SHELL+FONT) or b in ('package.json','tasks.json','settings.json','init','service') or b.startswith('.env') or ('/.vscode/' in '/'+n and '.' not in b.lstrip('.')) or '/.git/hooks/' in '/'+n
 def check(n, d):
     """Return the reasons a file looks malicious."""
     b = n.rsplit('/',1)[-1]; out = []
@@ -43,6 +48,9 @@ def check(n, d):
     if b.endswith(CODE) and ENVEVAL.search(d) and EVAL.search(d): out.append('runs code from an address stored in .env')
     if b.endswith(SHELL) and rx(rb"\bnode\s+[\"']?(?:\./)?\.vscode[\\/]").search(d): out.append('script starts a program hidden in .vscode')
     if b.endswith(BUILD) and GRADLE.search(d): out.append('Android build starts a Node program')
+    if CHAIN.search(d) and ((b.endswith(PY) and PYRUN.search(d)) or (b.endswith(CODE) and JSRUN.search(d))): out.append('downloads hidden code from a blockchain and runs it')
+    if b.endswith(PY) and PYB64.search(d): out.append('Python runs hidden or downloaded code')
+    if '/.vscode/' in '/'+n and '.' not in b and b'function' in d: out.append('program hidden in .vscode')
     if b == 'package.json':
         try: s = json.loads(d.decode('utf-8-sig')).get('scripts') or {}
         except Exception: s = {}
@@ -84,7 +92,7 @@ def scan_file(p):
     with open(p,'rb') as h: return [(p, w) for w in check(p, h.read())]
 def implants():
     f = []
-    if os.path.exists(HOME+'/.node_modules/.npm-ws-runner.js'): f.append((HOME+'/.node_modules/.npm-ws-runner.js','malware program installed on this Mac'))
+    if os.path.exists(HOME+'/.node_modules/.npm-ws-'+'runner.js'): f.append((HOME+'/.node_modules/.npm-ws-'+'runner.js','malware program installed on this Mac'))
     for p in (HOME+'/development/node/lib/node_modules/npm/lib/cli.js', HOME+'/.local/node/lib/node_modules/npm/lib/cli.js', '/Applications/Visual Studio Code.app/Contents/Resources/app/out/main.js'):
         try: d = open(p,'rb').read()
         except OSError: continue
