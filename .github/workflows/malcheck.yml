@@ -1,0 +1,34 @@
+name: malcheck
+
+# Looks for known malware in every push and pull request.
+# Code from the push or pull request is only read, never run.
+on:
+  push:
+  pull_request_target:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  malcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Scan for malware
+        env:
+          TOKEN: ${{ github.token }}
+          URL: ${{ github.server_url }}/${{ github.repository }}.git
+          TRUSTED: ${{ github.sha }}
+          TARGET: ${{ github.event.pull_request.number && format('refs/pull/{0}/head', github.event.pull_request.number) || github.sha }}
+        run: |
+          set -eu
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git init -q repo
+          fetch() { git -C repo -c http.extraheader="$auth" fetch -q --depth 1 "$URL" "$1"; }
+          # The scanner always comes from this repository, not from the pull request.
+          fetch "$TRUSTED"
+          git -C repo show FETCH_HEAD:.github/malcheck.py > malcheck.py
+          fetch "$TARGET"
+          git -C repo checkout -q --detach FETCH_HEAD
+          python3 -I malcheck.py repo
